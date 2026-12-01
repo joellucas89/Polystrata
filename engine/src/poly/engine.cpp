@@ -9955,11 +9955,37 @@ bool Engine::read_groups(const Mark* marks, int n_marks, const std::function<boo
     const size_t room = (free_b > quarter ? free_b - quarter : 0) +
                         (exp_ && arena_.mapped > kArenaPiece ? arena_.mapped - kArenaPiece : 0);
     int g = (int) std::min<size_t>((size_t) n_calls, room / (per * sizeof(float)));
+    const char* gflag = std::getenv("STRATA_LAB_G");
+    if (gflag && std::strcmp(gflag, "0") && std::strcmp(gflag, "1")) throw std::logic_error("Invalid STRATA_LAB_G");
+    bool balance = false;
+#if defined(_WIN32) && !defined(STRATA_GPU_METAL) && !defined(STRATA_USE_HIP) && !defined(GGML_USE_HIP)
+    balance = gflag && !std::strcmp(gflag,"1") && n_layer_ == 24 && n_embd_ == 2304 && n_ff_exp_ == 1152 && n_expert_ == 128 && n_used_ == 8 && rows_ == 1024 && opt_.max_context == 65536 && opt_.batch == 0 && !split_ && !next_ && vmm_ && !pool_on_ && !opt_.draft && opt_.defer_rank < 0 && !opt_.stage_ring &&
+        n_calls > 0 && streams()==1 && (carry_rows()==5 || carry_rows()==6) && !freeze_experts_;
+#endif
+    const int limit = std::max(g,1);
     float* base = nullptr;
     const size_t most = (size_t) ((read_rows_ + rows_ - 1) / rows_) * per * sizeof(float);
-    for (; g > 1 && !(base = carry_take((size_t) g * per * sizeof(float), most)); g = (g + 1) / 2) {
+    int attempts=0, bound=limit;
+    if (balance) {
+        for (int upper=limit;;upper=(upper+1)/2) {
+            bound=upper;
+            const int groups=1+(n_calls-1)/upper;
+            g=1+(n_calls-1)/groups;
+            if (g<=1) break;
+            ++attempts;
+            if ((base=carry_take((size_t)g*per*sizeof(float),most))) break;
+        }
+    } else {
+        for (;g>1;g=(g+1)/2) {
+            ++attempts;
+            if ((base=carry_take((size_t)g*per*sizeof(float),most))) break;
+        }
+        bound=std::max(g,1);
     }
-    g = std::max(g, 1);
+    g=std::max(g,1);
+    if (gflag) std::fprintf(stderr,"LAB_GROUP active=%d calls=%d limit=%d bound=%d chosen=%d attempts=%d groups=%d per=%llu mapped=%llu cached=%d\n",
+        int(balance),n_calls,limit,bound,g,attempts,1+(n_calls-1)/g,
+        (unsigned long long)(per*sizeof(float)),(unsigned long long)carry_map_.mapped,cached_);
     moe_left_ = false;
     moe_left_scale_ = nullptr;
     reset_call();
