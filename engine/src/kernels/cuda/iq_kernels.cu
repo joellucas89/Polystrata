@@ -91,6 +91,22 @@ __device__ __forceinline__ int2 get_int_from_table_16(const int& q4, const int8_
 #endif
 }
 #define ggml_cuda_dp4a(a, b, c) STRATA_DP4A((a), (b), (c))
+// DP11 opt-in IQ1_S MMVQ exact sum; original path retained.
+__device__ __constant__ int dp11_mode = 0;
+__device__ __forceinline__ int dp11_qsum(const block_q8_1& b) {
+    int s = 0;
+#pragma unroll
+    for (int k = 0; k < 8; ++k)
+        s = ggml_cuda_dp4a(0x01010101, get_int_b4(b.qs, k), s);
+    return s;
+}
+__device__ __forceinline__ float dp11_exact(const block_q8_1& b, int dot, float dw, float delta) {
+    const int sum = dp11_qsum(b);
+    const int coeff = delta < -1.0f ? 9 : 7;
+    const int numerator = 8 * dot - coeff * sum;
+    return dw * ((__low2float(b.ds) * 0.125f) * float(numerator));
+}
+
 
 // ---------------------------------------------------------------- the dot products (vecdotq.cuh)
 __device__ __forceinline__ float vec_dot_q2_0_q8_1(const void* __restrict__ vbq, const block_q8_1* __restrict__ bq8_1,
@@ -279,6 +295,7 @@ __device__ __forceinline__ float vec_dot_iq1_s_q8_1(const void* __restrict__ vbq
     const float d1q = __half2float(bq1->d) * (((qh >> 11) & 0x0E) + 1);
     const float delta = -1.0f + IQ1S_DELTA - (qh & 0x8000) * (2.0f * IQ1S_DELTA / 0x8000);
     const float2 ds = __half22float2(bq8_1[iqs].ds);
+    if (dp11_mode != 0) return dp11_exact(bq8_1[iqs], sumi, d1q, delta);
     return d1q * (ds.x * sumi + ds.y * delta);
 }
 
@@ -1288,6 +1305,7 @@ template<> struct Split<19> {   // IQ1_S: vec_dot_iq1_s_q8_1, split
             sumi = ggml_cuda_dp4a(r.g[l0 + 1], u1, sumi);
         }
         const float2 ds = __half22float2(bq8_1[iqs].ds);
+        if (dp11_mode != 0) return dp11_exact(bq8_1[iqs], sumi, r.d1q, r.delta);
         return r.d1q * (ds.x * sumi + ds.y * r.delta);
     }
 };
@@ -5795,6 +5813,16 @@ constexpr bool nib_layout(const NativeExpertLayout& L) {
 }
 
 }  // namespace
+
+cudaError_t dp11_set_mode(int mode) {
+    if (mode < 0 || mode > 1) return cudaErrorInvalidValue;
+    cudaError_t rc = cudaMemcpyToSymbol(dp11_mode, &mode, sizeof(mode));
+    if (rc != cudaSuccess) return rc;
+    int readback = -1;
+    rc = cudaMemcpyFromSymbol(&readback, dp11_mode, sizeof(readback));
+    if (rc != cudaSuccess) return rc;
+    return readback == mode ? cudaSuccess : cudaErrorInvalidValue;
+}
 
 void iq_set_old_kernels(bool old) { g_old_kernels = old; }
 bool iq_old_kernels() { return g_old_kernels; }

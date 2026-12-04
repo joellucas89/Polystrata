@@ -75,6 +75,7 @@
 #include <sys/mman.h>
 #endif
 
+namespace strata::kernels { cudaError_t dp11_set_mode(int); }
 namespace strata::poly {
 namespace {
 
@@ -4040,6 +4041,18 @@ void Engine::load(const Options& o) {
     // allocation each (kv_alloc()) and the expert cache still gives VRAM to other programs and takes it back
     // (mind_vram()): refilled in one allocation instead, it only ever got smaller.
     ck(cudaGetDevice(&device_), "cudaGetDevice");
+    {
+        const char* v=std::getenv("STRATA_DP11_GPU");
+        const char* h=std::getenv("STRATA_DP11_CPU");
+        if ((v && std::strcmp(v,"0") && std::strcmp(v,"1")) ||
+            (h && std::strcmp(h,"0") && std::strcmp(h,"1")))
+            throw std::logic_error("DP11 invalid flag");
+        const int gpu=v && !std::strcmp(v,"1");
+        const int cpu=h && !std::strcmp(h,"1");
+        ck(kernels::dp11_set_mode(gpu),"DP11 GPU mode readback");
+        std::fprintf(stderr,"DP11_MODES cpu=%d gpu=%d\n",cpu,gpu);
+    }
+
 #if defined(_WIN32) && !defined(STRATA_GPU_METAL)
     {
         cudaDeviceProp prop{};

@@ -224,6 +224,13 @@ if(STRATA_BUILD_POLY AND STRATA_NATIVE_EXPERTS AND (STRATA_ENABLE_CUDA OR STRATA
                             src/poly/kolibri1.cpp src/poly/laguna.cpp src/poly/inkling2.cpp src/poly/inkling2_pictures.cpp src/poly/inkling2.cu src/poly/cpu_experts.cpp src/poly/kernels.cu src/poly/kernels_dsv4.cu
                             src/poly/spill.cpp src/core/conversation_memory.cpp src/core/conversation_file.cpp)
   target_include_directories(strata-poly PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${_strata_gpu_include_directories})
+  target_sources(strata-poly PRIVATE src/poly/dp11_wide.cpp)
+  if(MSVC)
+    set_property(SOURCE src/poly/dp11_wide.cpp APPEND PROPERTY COMPILE_OPTIONS /arch:AVX2)
+  else()
+    set_property(SOURCE src/poly/dp11_wide.cpp APPEND PROPERTY COMPILE_OPTIONS -mavx2 -mf16c)
+  endif()
+
   # the driver's virtual memory calls: the attention caches grow with the conversation; on HIP they are HIP's
   # memory management calls, which the HIP runtime itself provides (hip_compat/cuda.h)
   if(STRATA_ENABLE_HIP)

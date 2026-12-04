@@ -17,6 +17,9 @@
 #include <utility>
 
 namespace strata::poly {
+bool dp9_enabled();
+void dp9_act(const float*, void*, int64_t);
+void dp9_dot(int, float*, const void*, const void*);
 namespace {
 
 // Rows of gate and up, and of down, a task.  With fewer tasks than several a thread, the last round left threads
@@ -74,8 +77,13 @@ struct Rows {
     size_t row(int64_t n) const { return (size_t) (n / act_blck) * act_block; }
 };
 
-Rows rows_of(int type) {
+Rows rows_of(int type, bool expert_gate_up=false) {
     Rows r;
+    if (expert_gate_up && type == 19 && dp9_enabled()) {
+        r.dot = dp9_dot; r.act = dp9_act; r.blck = 256;
+        r.act_blck = 256; r.act_block = 320; r.act_type = -19081;
+        return r;
+    }
     const Q::TypeInfo* t = Q::type_info(type);
     if (t == nullptr) return r;
     if (t->type == Q::Type::F32 || t->type == Q::Type::F16 || t->type == Q::Type::BF16) {
@@ -305,7 +313,7 @@ void cpu_experts(Workers& workers, const CpuExpert* experts, int n, int rows, in
                  int n_embd, int n_ff, const float* x, float limit, bool gelu, float* out,
                  const std::function<void()>* meanwhile, const uint8_t* late, const std::function<void(int)>* wait,
                  float situ_beta, float situ_lb) {
-    const Rows tg = rows_of(gu_type), tu = rows_of(u_type), td = rows_of(d_type);
+    const Rows tg = rows_of(gu_type,true), tu = rows_of(u_type,true), td = rows_of(d_type);
     const size_t gu_row = Q::row_bytes(gu_type, n_embd);
     const size_t u_row = Q::row_bytes(u_type, n_embd);
     const size_t d_row = Q::row_bytes(d_type, n_ff);
